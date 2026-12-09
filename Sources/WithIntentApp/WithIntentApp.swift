@@ -3,12 +3,17 @@ import GuardCore
 import SwiftUI
 
 @main
-struct LolGuardApp: App {
+struct WithIntentApp: App {
     @StateObject private var state = AppState()
     @Environment(\.openWindow) private var openWindow
 
+    init() {
+        // GUI disabled: prevent opening while keeping GUI source intact.
+        exit(0)
+    }
+
     var body: some Scene {
-        Window("LoL Guard — Rules & Schedule", id: "main") {
+        Window("With Intent — Rules & Schedule", id: "main") {
             RulesEditorView(state: state)
                 .onAppear {
                     NSApp.setActivationPolicy(.regular)
@@ -17,7 +22,7 @@ struct LolGuardApp: App {
         }
         .defaultSize(width: 900, height: 620)
 
-        MenuBarExtra("LoL Guard", systemImage: "shield.lefthalf.filled") {
+        MenuBarExtra("With Intent", systemImage: "shield.lefthalf.filled") {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Rules (\(state.statuses.count))")
                     .font(.caption)
@@ -48,7 +53,7 @@ struct LolGuardApp: App {
 
             Divider()
 
-            Button("Quit LoL Guard") {
+            Button("Quit With Intent") {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")

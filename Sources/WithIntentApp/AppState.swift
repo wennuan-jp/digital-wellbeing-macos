@@ -19,7 +19,7 @@ final class AppState: ObservableObject {
 
     let configPath: String
     private var refreshTimer: Timer?
-    private var inAppGuard: LoLGuard?
+    private var inAppGuard: WithIntentGuard?
 
     init(configPath: String = defaultConfigPath()) {
         self.configPath = configPath
@@ -70,7 +70,7 @@ final class AppState: ObservableObject {
             initial.rules = initial.effectiveRules
             initial.activePollIntervalSeconds = 0.5
             initial.idleHeartbeatSeconds = 30.0
-            initial.logFile = "~/Library/Logs/lol-guard.log"
+            initial.logFile = "~/Library/Logs/with-intent.log"
             initial.maxLogBytes = 1_048_576
             self.config = initial
             self.hasUnsavedChanges = false
@@ -178,7 +178,7 @@ final class AppState: ObservableObject {
             if hasUnsavedChanges {
                 saveConfig()
             }
-            let daemon = LoLGuard(configPath: configPath, dryRun: false)
+            let daemon = WithIntentGuard(configPath: configPath, dryRun: false)
             daemon.startDaemon()
             inAppGuard = daemon
             isInAppGuardRunning = true
@@ -204,7 +204,7 @@ final class AppState: ObservableObject {
 
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        task.arguments = ["print", "gui/\(getuid())/com.lolguard.agent"]
+        task.arguments = ["print", "gui/\(getuid())/com.withintent.agent"]
         task.standardOutput = Pipe()
         task.standardError = Pipe()
         do {

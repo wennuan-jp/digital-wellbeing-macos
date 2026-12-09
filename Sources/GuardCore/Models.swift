@@ -5,11 +5,22 @@ public struct TimeWindow: Codable, Equatable, Hashable {
     public var days: [String]?
     public var start: String // "HH:mm"
     public var end: String   // "HH:mm"
+    /// Optional inclusive date bounds in "YYYY-MM-DD" local time.
+    public var startDate: String?
+    public var endDate: String?
 
-    public init(days: [String]? = nil, start: String, end: String) {
+    public init(
+        days: [String]? = nil,
+        start: String,
+        end: String,
+        startDate: String? = nil,
+        endDate: String? = nil
+    ) {
         self.days = days
         self.start = start
         self.end = end
+        self.startDate = startDate
+        self.endDate = endDate
     }
 }
 
@@ -44,6 +55,15 @@ public struct GuardRule: Codable, Equatable, Hashable {
         self.allowProcesses = allowProcesses
         self.targetProcesses = targetProcesses
         self.alsoKillProcesses = alsoKillProcesses
+    }
+
+    public var isSystemRule: Bool {
+        switch mode.lowercased() {
+        case "enable_color_filter", "enable-color-filter", "color_filter", "color-filter":
+            return true
+        default:
+            return false
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -134,13 +154,17 @@ public struct Config: Codable, Equatable {
 }
 
 public func defaultConfigPath() -> String {
-    let homeConfig = ("~/.config/lol-guard/config.json" as NSString).expandingTildeInPath
+    let homeConfig = ("~/.config/with-intent/config.json" as NSString).expandingTildeInPath
     if FileManager.default.fileExists(atPath: homeConfig) {
         return homeConfig
     }
     let localConfig = FileManager.default.currentDirectoryPath + "/config.json"
     if FileManager.default.fileExists(atPath: localConfig) {
         return localConfig
+    }
+    let legacyConfig = ("~/.config/lol-guard/config.json" as NSString).expandingTildeInPath
+    if FileManager.default.fileExists(atPath: legacyConfig) {
+        return legacyConfig
     }
     return homeConfig
 }

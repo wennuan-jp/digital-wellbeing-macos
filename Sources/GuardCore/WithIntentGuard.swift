@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Darwin
 import Foundation
 
@@ -28,7 +29,7 @@ public struct RuleStatus: Identifiable, Equatable {
     }
 }
 
-public final class LoLGuard {
+public final class WithIntentGuard {
     public let configPath: String
     public let dryRun: Bool
     private let logger = Logger()
@@ -38,6 +39,11 @@ public final class LoLGuard {
     private var observers: [NSObjectProtocol] = []
     private var currentInterval: Double = 0
     private var activeBypassRules: Set<String> = []
+    private var activeColorFilterRules: Set<String> = []
+    private var savedKeyboardBrightness: [UInt64: Float] = [:]
+    private var loggedScriptFallback: Set<String> = []
+    private var appleScriptUnsupportedPids: Set<pid_t> = []
+    private var loggedHideFailures: Set<pid_t> = []
 
     public init(configPath: String, dryRun: Bool = false) {
         self.configPath = (configPath as NSString).expandingTildeInPath
@@ -98,7 +104,7 @@ public final class LoLGuard {
 
     public func printStatus() {
         let statuses = currentStatuses()
-        print("LoL Guard Status (config: \(configPath))")
+        print("With Intent Status (config: \(configPath))")
         for status in statuses {
             print("  Rule: \(status.name)")
             print("    Mode:            \(status.mode)")
@@ -115,9 +121,15 @@ public final class LoLGuard {
         reloadConfigIfNeeded()
 
         let procs = listUserProcesses()
+        let livePids = Set(procs.map(\.pid))
+        appleScriptUnsupportedPids.formIntersection(livePids)
+        loggedHideFailures.formIntersection(livePids)
+
         var nextInterval = config.effectiveIdleHeartbeat
 
-        for rule in config.effectiveRules {
+        let rules = config.effectiveRules
+        let orderedRules = rules.filter(\.isSystemRule) + rules.filter { !$0.isSystemRule }
+        for rule in orderedRules {
             let interval = evaluateRule(rule, procs: procs)
             nextInterval = min(nextInterval, interval)
         }
@@ -137,6 +149,17 @@ public final class LoLGuard {
             activeBypassRules.remove(rule.name)
         }
 
+        let mode = rule.mode.lowercased()
+        if rule.isSystemRule {
+            let blocked = isWithinBlockedSchedule(
+                alwaysBlock: rule.alwaysBlock,
+                allowedWindows: rule.allowedWindows,
+                blockedWindows: rule.blockedWindows
+            )
+            evaluateColorFilterRule(rule, shouldEnable: blocked)
+            return config.effectiveIdleHeartbeat
+        }
+
         let targets = procs.filter { matchesProcess($0, patterns: rule.targetProcesses) }
         guard !targets.isEmpty else {
             return config.effectiveIdleHeartbeat
@@ -151,7 +174,6 @@ public final class LoLGuard {
             return config.effectiveIdleHeartbeat
         }
 
-        let mode = rule.mode.lowercased()
         switch mode {
         case "kill":
             var killTargets = targets
@@ -165,36 +187,101 @@ public final class LoLGuard {
                     terminateProcess(pid: proc.pid, name: proc.name)
                 }
             }
+            return config.effectiveActivePollInterval
         case "minimize":
+            var tookAction = false
             for proc in targets {
                 if dryRun {
                     logger.log("[\(rule.name)] [DRY-RUN] Would minimize windows of \(proc.name) (pid=\(proc.pid))")
-                } else {
-                    minimizeWindows(pid: proc.pid, name: proc.name, ruleName: rule.name)
+                    tookAction = true
+                } else if minimizeWindows(pid: proc.pid, name: proc.name, ruleName: rule.name) {
+                    tookAction = true
                 }
             }
+            return tookAction ? config.effectiveActivePollInterval : min(5.0, config.effectiveIdleHeartbeat)
         case "close_windows", "close-windows", "closewindows":
+            var tookAction = false
             for proc in targets {
                 if dryRun {
                     logger.log("[\(rule.name)] [DRY-RUN] Would close windows of \(proc.name) (pid=\(proc.pid))")
-                } else {
-                    closeWindows(pid: proc.pid, name: proc.name, ruleName: rule.name)
+                    tookAction = true
+                } else if closeWindows(pid: proc.pid, name: proc.name, ruleName: rule.name) {
+                    tookAction = true
                 }
             }
+            return tookAction ? config.effectiveActivePollInterval : min(5.0, config.effectiveIdleHeartbeat)
         default:
+            var tookAction = false
             for proc in targets {
                 if dryRun {
                     logger.log("[\(rule.name)] [DRY-RUN] Would hide \(proc.name) (pid=\(proc.pid))")
-                } else {
-                    hideProcess(pid: proc.pid, name: proc.name)
+                    tookAction = true
+                } else if hideProcess(pid: proc.pid, name: proc.name) {
+                    tookAction = true
                 }
             }
+            return tookAction ? config.effectiveActivePollInterval : min(5.0, config.effectiveIdleHeartbeat)
         }
-        return config.effectiveActivePollInterval
     }
 
-    private func closeWindows(pid: pid_t, name: String, ruleName: String) {
-        let count = runWindowAppleScript(pid: pid, name: name, ruleName: ruleName) { target in
+    private func evaluateColorFilterRule(_ rule: GuardRule, shouldEnable: Bool) {
+        let currentlyEnabled = DisplayColorFilter.isEnabled()
+        if shouldEnable {
+            if currentlyEnabled != true {
+                if dryRun {
+                    logger.log("[\(rule.name)] [DRY-RUN] Would enable display Color Filter.")
+                } else if DisplayColorFilter.setEnabled(true) {
+                    logger.log("[\(rule.name)] Enabled display Color Filter.")
+                } else {
+                    logger.log("[\(rule.name)] Failed to enable display Color Filter (MediaAccessibility API unavailable).")
+                }
+            }
+            enforceZeroKeyboardBacklight(ruleName: rule.name)
+            activeColorFilterRules.insert(rule.name)
+        } else if activeColorFilterRules.contains(rule.name) {
+            if currentlyEnabled == true {
+                if dryRun {
+                    logger.log("[\(rule.name)] [DRY-RUN] Would disable display Color Filter.")
+                } else if DisplayColorFilter.setEnabled(false) {
+                    logger.log("[\(rule.name)] Disabled display Color Filter (schedule ended).")
+                }
+            }
+            restoreKeyboardBacklight(ruleName: rule.name)
+            activeColorFilterRules.remove(rule.name)
+        }
+    }
+
+    private func enforceZeroKeyboardBacklight(ruleName: String) {
+        for id in KeyboardBacklight.keyboardIDs() {
+            guard let current = KeyboardBacklight.brightness(for: id), current > 0.001 else { continue }
+            if savedKeyboardBrightness[id] == nil {
+                savedKeyboardBrightness[id] = current
+            }
+            if dryRun {
+                logger.log("[\(ruleName)] [DRY-RUN] Would set keyboard backlight (id=\(id)) to 0.")
+            } else if KeyboardBacklight.setBrightness(0.0, for: id) {
+                logger.log("[\(ruleName)] Set keyboard backlight (id=\(id)) to 0.")
+            }
+        }
+    }
+
+    private func restoreKeyboardBacklight(ruleName: String) {
+        guard !savedKeyboardBrightness.isEmpty else { return }
+        if dryRun {
+            logger.log("[\(ruleName)] [DRY-RUN] Would restore keyboard backlight.")
+            savedKeyboardBrightness.removeAll()
+            return
+        }
+        for (id, prev) in savedKeyboardBrightness {
+            _ = KeyboardBacklight.setBrightness(prev, for: id)
+        }
+        logger.log("[\(ruleName)] Restored keyboard backlight (schedule ended).")
+        savedKeyboardBrightness.removeAll()
+    }
+
+    @discardableResult
+    private func closeWindows(pid: pid_t, name: String, ruleName: String) -> Bool {
+        let (count, fellBackToHide) = runWindowAppleScript(pid: pid, name: name, ruleName: ruleName) { target in
             """
             tell \(target)
                 set winCount to count of windows
@@ -207,11 +294,22 @@ public final class LoLGuard {
         }
         if let count = count, count > 0 {
             logger.log("[\(ruleName)] Closed \(count) window(s) of \(name) (pid=\(pid)).")
+            return true
         }
+        return fellBackToHide
     }
 
-    private func minimizeWindows(pid: pid_t, name: String, ruleName: String) {
-        let count = runWindowAppleScript(pid: pid, name: name, ruleName: ruleName) { target in
+    @discardableResult
+    private func minimizeWindows(pid: pid_t, name: String, ruleName: String) -> Bool {
+        if let minimizedCount = minimizeWindowsViaAX(pid: pid) {
+            if minimizedCount > 0 {
+                logger.log("[\(ruleName)] Minimized \(minimizedCount) window(s) of \(name) (pid=\(pid)) via Accessibility.")
+                return true
+            }
+            return false
+        }
+
+        let (count, fellBackToHide) = runWindowAppleScript(pid: pid, name: name, ruleName: ruleName) { target in
             """
             tell \(target)
                 set minCount to 0
@@ -227,10 +325,43 @@ public final class LoLGuard {
         }
         if let count = count, count > 0 {
             logger.log("[\(ruleName)] Minimized \(count) window(s) of \(name) (pid=\(pid)).")
+            return true
         }
+        return fellBackToHide
     }
 
-    private func runWindowAppleScript(pid: pid_t, name: String, ruleName: String, buildScript: (String) -> String) -> Int? {
+    /// Minimizes all unminimized windows of `pid` using the macOS Accessibility API (works for Electron and native apps).
+    /// Returns nil if Accessibility permission is not granted or windows could not be queried.
+    private func minimizeWindowsViaAX(pid: pid_t) -> Int? {
+        guard AXIsProcessTrusted() else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
+        var windowsValue: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+        guard err == .success, let windows = windowsValue as? [AXUIElement] else {
+            return nil
+        }
+
+        var minimizedCount = 0
+        for window in windows {
+            var isMinimizedRef: CFTypeRef?
+            let getErr = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &isMinimizedRef)
+            if getErr == .success, let isMin = isMinimizedRef as? Bool, isMin {
+                continue
+            }
+            let setErr = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+            if setErr == .success {
+                minimizedCount += 1
+            }
+        }
+        return minimizedCount
+    }
+
+    private func runWindowAppleScript(pid: pid_t, name: String, ruleName: String, buildScript: (String) -> String) -> (Int?, Bool) {
+        if appleScriptUnsupportedPids.contains(pid) {
+            let hid = hideProcess(pid: pid, name: name)
+            return (nil, hid)
+        }
+
         let app = NSRunningApplication(processIdentifier: pid)
             ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
         let targetExpr: String
@@ -242,11 +373,15 @@ public final class LoLGuard {
             targetExpr = "application \"\(appName)\""
         }
 
-        let source = buildScript(targetExpr)
+        let source = """
+        with timeout of 2 seconds
+        \(buildScript(targetExpr))
+        end timeout
+        """
         guard let script = NSAppleScript(source: source) else {
             logger.log("[\(ruleName)] Failed to initialize AppleScript for \(name) (pid=\(pid)); falling back to hide.")
-            hideProcess(pid: pid, name: name)
-            return nil
+            let hid = hideProcess(pid: pid, name: name)
+            return (nil, hid)
         }
 
         var errorInfo: NSDictionary?
@@ -254,31 +389,42 @@ public final class LoLGuard {
         if let errorInfo = errorInfo {
             let errNum = errorInfo[NSAppleScript.errorNumber] as? Int ?? 0
             let errMsg = errorInfo[NSAppleScript.errorMessage] as? String ?? "unknown error"
-            if errNum == -1743 {
-                logger.log("[\(ruleName)] Automation permission denied for \(name) (-1743). Grant access in System Settings > Privacy & Security > Automation. Falling back to hide.")
-            } else {
-                logger.log("[\(ruleName)] AppleScript error for \(name) (pid=\(pid), code=\(errNum)): \(errMsg). Falling back to hide.")
+            if errNum == -1708 || errNum == -1743 {
+                appleScriptUnsupportedPids.insert(pid)
             }
-            hideProcess(pid: pid, name: name)
-            return nil
-        }
-        return Int(result.int32Value)
-    }
-
-    private func hideProcess(pid: pid_t, name: String) {
-        if let app = NSRunningApplication(processIdentifier: pid) {
-            if !app.isHidden {
-                let ok = app.hide()
-                logger.log("Hid \(name) (pid=\(pid), success=\(ok)).")
-            }
-        } else {
-            for app in NSWorkspace.shared.runningApplications where app.processIdentifier == pid {
-                if !app.isHidden {
-                    let ok = app.hide()
-                    logger.log("Hid \(name) via NSWorkspace (pid=\(pid), success=\(ok)).")
+            let fallbackKey = "\(ruleName):\(pid):\(errNum)"
+            if !loggedScriptFallback.contains(fallbackKey) {
+                loggedScriptFallback.insert(fallbackKey)
+                if errNum == -1743 {
+                    logger.log("[\(ruleName)] Automation permission denied for \(name) (-1743). Grant access in System Settings > Privacy & Security > Automation. Falling back to hide.")
+                } else if errNum == -1708 {
+                    logger.log("[\(ruleName)] \(name) (pid=\(pid)) does not support AppleScript window commands (-1708). Grant Accessibility permission to ~/.local/bin/with-intent in System Settings > Privacy & Security > Accessibility to minimize Electron/non-scriptable apps. Falling back to hide.")
+                } else {
+                    logger.log("[\(ruleName)] AppleScript error for \(name) (pid=\(pid), code=\(errNum)): \(errMsg). Falling back to hide.")
                 }
             }
+            let hid = hideProcess(pid: pid, name: name)
+            return (nil, hid)
         }
+        return (Int(result.int32Value), false)
+    }
+
+    @discardableResult
+    private func hideProcess(pid: pid_t, name: String) -> Bool {
+        let app = NSRunningApplication(processIdentifier: pid)
+            ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
+        guard let app = app else { return false }
+        guard !app.isHidden else { return false }
+
+        let ok = app.hide()
+        if ok {
+            loggedHideFailures.remove(pid)
+            logger.log("Hid \(name) (pid=\(pid), success=true).")
+        } else if !loggedHideFailures.contains(pid) {
+            loggedHideFailures.insert(pid)
+            logger.log("Hid \(name) (pid=\(pid), success=false).")
+        }
+        return ok
     }
 
     private func terminateProcess(pid: pid_t, name: String) {
@@ -303,7 +449,7 @@ public final class LoLGuard {
 
     public func startDaemon() {
         stopDaemon()
-        logger.log("LoL Guard daemon started (pid=\(getpid()), dryRun=\(dryRun)).")
+        logger.log("With Intent daemon started (pid=\(getpid()), dryRun=\(dryRun)).")
 
         let nc = NSWorkspace.shared.notificationCenter
         let trigger: (Notification) -> Void = { [weak self] _ in
@@ -350,5 +496,79 @@ public final class LoLGuard {
         }
         newTimer.resume()
         self.timer = newTimer
+    }
+}
+
+private enum DisplayColorFilter {
+    /// kMADisplayFilterCategoryColor = 1 in MediaAccessibility.framework
+    private static let categoryColor: Int32 = 1
+
+    private typealias GetEnabledFn = @convention(c) (Int32) -> DarwinBoolean
+    private typealias SetEnabledFn = @convention(c) (Int32, DarwinBoolean) -> Void
+
+    private static let handle: UnsafeMutableRawPointer? = {
+        dlopen("/System/Library/Frameworks/MediaAccessibility.framework/MediaAccessibility", RTLD_LAZY)
+    }()
+
+    private static let getEnabledFn: GetEnabledFn? = {
+        guard let h = handle, let sym = dlsym(h, "MADisplayFilterPrefGetCategoryEnabled") else { return nil }
+        return unsafeBitCast(sym, to: GetEnabledFn.self)
+    }()
+
+    private static let setEnabledFn: SetEnabledFn? = {
+        guard let h = handle, let sym = dlsym(h, "MADisplayFilterPrefSetCategoryEnabled") else { return nil }
+        return unsafeBitCast(sym, to: SetEnabledFn.self)
+    }()
+
+    static func isEnabled() -> Bool? {
+        guard let fn = getEnabledFn else { return nil }
+        return fn(categoryColor).boolValue
+    }
+
+    @discardableResult
+    static func setEnabled(_ enabled: Bool) -> Bool {
+        guard let fn = setEnabledFn else { return false }
+        fn(categoryColor, DarwinBoolean(enabled))
+        return true
+    }
+}
+
+private enum KeyboardBacklight {
+    private typealias CopyIDsFn = @convention(c) (AnyObject, Selector) -> NSArray?
+    private typealias GetBrightnessFn = @convention(c) (AnyObject, Selector, UInt64) -> Float
+    private typealias SetBrightnessFn = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
+
+    private static let handle: UnsafeMutableRawPointer? = {
+        dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
+    }()
+
+    private static let client: NSObject? = {
+        _ = handle
+        guard let cls = NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type else { return nil }
+        return cls.init()
+    }()
+
+    private static let copyIDsSel = NSSelectorFromString("copyKeyboardBacklightIDs")
+    private static let getBrightnessSel = NSSelectorFromString("brightnessForKeyboard:")
+    private static let setBrightnessSel = NSSelectorFromString("setBrightness:forKeyboard:")
+
+    static func keyboardIDs() -> [UInt64] {
+        guard let client = client, client.responds(to: copyIDsSel) else { return [] }
+        let fn = unsafeBitCast(client.method(for: copyIDsSel), to: CopyIDsFn.self)
+        guard let arr = fn(client, copyIDsSel) as? [NSNumber] else { return [] }
+        return arr.map(\.uint64Value)
+    }
+
+    static func brightness(for id: UInt64) -> Float? {
+        guard let client = client, client.responds(to: getBrightnessSel) else { return nil }
+        let fn = unsafeBitCast(client.method(for: getBrightnessSel), to: GetBrightnessFn.self)
+        return fn(client, getBrightnessSel, id)
+    }
+
+    @discardableResult
+    static func setBrightness(_ value: Float, for id: UInt64) -> Bool {
+        guard let client = client, client.responds(to: setBrightnessSel) else { return false }
+        let fn = unsafeBitCast(client.method(for: setBrightnessSel), to: SetBrightnessFn.self)
+        return fn(client, setBrightnessSel, value, id)
     }
 }

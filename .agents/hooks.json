@@ -1,0 +1,16 @@
+{
+  "block-uninstall": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 scripts/block-uninstall.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

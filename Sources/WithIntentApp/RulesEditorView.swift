@@ -60,7 +60,7 @@ struct RulesEditorView: View {
                                 Text(rule.name.isEmpty ? "Untitled Rule" : rule.name)
                                     .font(.body)
                                     .lineLimit(1)
-                                Text("\(rule.mode) • \(rule.targetProcesses.count) target(s)")
+                                Text(rule.isSystemRule ? "\(rule.mode) • system" : "\(rule.mode) • \(rule.targetProcesses.count) target(s)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -173,7 +173,8 @@ private struct RuleDetailView: View {
         ("hide", "Hide App (Non-destructive)"),
         ("kill", "Force Terminate (Kill)"),
         ("minimize", "Minimize Windows"),
-        ("close_windows", "Close Windows")
+        ("close_windows", "Close Windows"),
+        ("enable_color_filter", "Enable Color Filter (System)")
     ]
 
     var body: some View {
@@ -226,15 +227,17 @@ private struct RuleDetailView: View {
                 }
             }
 
-            Section {
-                ProcessListEditor(
-                    title: "Target Processes",
-                    subtitle: "Exact executable name (e.g. LeagueClientUx) or path substring (e.g. Safari.app/Contents/MacOS/Safari).",
-                    items: $rule.targetProcesses,
-                    placeholder: "e.g. LeagueClientUx"
-                )
-            } header: {
-                Text("Target Processes (Blocked / Hidden)")
+            if !rule.isSystemRule {
+                Section {
+                    ProcessListEditor(
+                        title: "Target Processes",
+                        subtitle: "Exact executable name (e.g. LeagueClientUx) or path substring (e.g. Safari.app/Contents/MacOS/Safari).",
+                        items: $rule.targetProcesses,
+                        placeholder: "e.g. LeagueClientUx"
+                    )
+                } header: {
+                    Text("Target Processes (Blocked / Hidden)")
+                }
             }
 
             Section {
@@ -563,7 +566,7 @@ private struct GeneralSettingsView: View {
         Form {
             Section("Background Service") {
                 HStack {
-                    Text("launchd Agent (com.lolguard.agent)")
+                    Text("launchd Agent (com.withintent.agent)")
                     Spacer()
                     Text(state.isLaunchdAgentLoaded ? "Running" : "Not Loaded")
                         .foregroundStyle(state.isLaunchdAgentLoaded ? .green : .secondary)
@@ -604,7 +607,7 @@ private struct GeneralSettingsView: View {
                 }
 
                 TextField("Log File Path", text: Binding(
-                    get: { state.config.logFile ?? "~/Library/Logs/lol-guard.log" },
+                    get: { state.config.logFile ?? "~/Library/Logs/with-intent.log" },
                     set: { state.config.logFile = $0.isEmpty ? nil : $0; state.hasUnsavedChanges = true }
                 ))
                 .textFieldStyle(.roundedBorder)

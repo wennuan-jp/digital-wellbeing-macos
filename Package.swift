@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "lol-guard",
+    name: "with-intent",
     platforms: [
         .macOS(.v13)
     ],
     products: [
         .library(name: "GuardCore", targets: ["GuardCore"]),
-        .executable(name: "lol-guard", targets: ["lol-guard"]),
-        .executable(name: "LolGuardApp", targets: ["LolGuardApp"])
+        .executable(name: "with-intent", targets: ["with-intent"]),
+        .executable(name: "WithIntentApp", targets: ["WithIntentApp"])
     ],
     targets: [
         .target(
@@ -20,7 +20,7 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "lol-guard",
+            name: "with-intent",
             dependencies: ["GuardCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -28,7 +28,7 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "LolGuardApp",
+            name: "WithIntentApp",
             dependencies: ["GuardCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),

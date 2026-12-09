@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.lolguard.agent</string>
+    <string>com.withintent.agent</string>
 
     <key>ProgramArguments</key>
     <array>
@@ -22,9 +22,9 @@
     <string>Background</string>
 
     <key>StandardOutPath</key>
-    <string>__HOME__/Library/Logs/lol-guard.stdout.log</string>
+    <string>__HOME__/Library/Logs/with-intent.stdout.log</string>
 
     <key>StandardErrorPath</key>
-    <string>__HOME__/Library/Logs/lol-guard.stderr.log</string>
+    <string>__HOME__/Library/Logs/with-intent.stderr.log</string>
 </dict>
 </plist>

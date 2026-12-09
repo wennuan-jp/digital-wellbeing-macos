@@ -5,31 +5,61 @@
       "mode": "hide",
       "alwaysBlock": false,
       "allowedWindows": [
-        { "days": ["sat", "sun"], "start": "17:00", "end": "20:00" }
+        {
+          "days": [
+            "sun"
+          ],
+          "start": "17:00",
+          "end": "20:00"
+        }
       ],
-      "allowProcesses": ["League of Legends"],
-      "targetProcesses": ["LeagueClientUx"]
+      "allowProcesses": [
+        "League of Legends"
+      ],
+      "targetProcesses": [
+        "LeagueClientUx"
+      ]
     },
     {
       "name": "Antigravity IDE",
-      "mode": "hide",
+      "mode": "minimize",
       "alwaysBlock": false,
       "allowedWindows": [
-        { "start": "14:00", "end": "17:00" }
+        {
+          "start": "09:00",
+          "end": "18:00"
+        }
       ],
       "allowProcesses": [],
-      "targetProcesses": ["/Applications/Antigravity IDE.app/Contents/MacOS/Electron"]
+      "targetProcesses": [
+        "/Applications/Antigravity IDE.app/Contents/MacOS/Electron"
+      ]
     },
     {
       "name": "Safari",
       "mode": "close_windows",
       "alwaysBlock": true,
       "allowProcesses": [],
-      "targetProcesses": ["Safari.app/Contents/MacOS/Safari"]
+      "targetProcesses": [
+        "Safari.app/Contents/MacOS/Safari"
+      ]
+    },
+    {
+      "name": "Color Filter",
+      "mode": "enable_color_filter",
+      "alwaysBlock": false,
+      "blockedWindows": [
+        {
+          "start": "18:00",
+          "end": "08:00"
+        }
+      ],
+      "allowProcesses": [],
+      "targetProcesses": []
     }
   ],
   "activePollIntervalSeconds": 0.5,
   "idleHeartbeatSeconds": 30.0,
-  "logFile": "~/Library/Logs/lol-guard.log",
+  "logFile": "~/Library/Logs/with-intent.log",
   "maxLogBytes": 1048576
 }

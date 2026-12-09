@@ -4,13 +4,13 @@ import GuardCore
 
 func printUsage() {
     print("""
-    lol-guard - Lightweight 24/7 macOS app & lobby guard
+    with-intent - Lightweight 24/7 macOS app & digital wellbeing guard
 
     Usage:
-      lol-guard [options]
+      with-intent [options]
 
     Options:
-      --config <path>   Path to JSON config (default: ~/.config/lol-guard/config.json)
+      --config <path>   Path to JSON config (default: ~/.config/with-intent/config.json)
       --once            Run a single check and exit
       --dry-run         Log actions without hiding or terminating processes
       --status          Print current status and exit
@@ -51,7 +51,7 @@ while let arg = args.next() {
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 
-let guardService = LoLGuard(configPath: configPath, dryRun: dryRun)
+let guardService = WithIntentGuard(configPath: configPath, dryRun: dryRun)
 
 if showStatus {
     guardService.printStatus()

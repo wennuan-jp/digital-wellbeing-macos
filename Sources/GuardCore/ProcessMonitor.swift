@@ -60,7 +60,12 @@ public func listUserProcesses() -> [ProcessInfoEntry] {
         let len = proc_pidpath(pid, &pathBuffer, UInt32(pathBufferSize))
         if len > 0 {
             let fullPath = String(cString: pathBuffer)
-            let name = (fullPath as NSString).lastPathComponent
+            let name: String
+            if let slashIdx = fullPath.lastIndex(of: "/") {
+                name = String(fullPath[fullPath.index(after: slashIdx)...])
+            } else {
+                name = fullPath
+            }
             if !name.isEmpty {
                 result.append(ProcessInfoEntry(pid: pid, name: name, fullPath: fullPath))
             }

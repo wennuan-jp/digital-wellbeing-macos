@@ -143,6 +143,9 @@ public final class WithIntentGuard {
                 logger.log("[\(rule.name)] Bypass process active (\(rule.allowProcesses.joined(separator: "/"))). Allowing without interruption.")
                 activeBypassRules.insert(rule.name)
             }
+            if rule.isSystemRule {
+                evaluateColorFilterRule(rule, shouldEnable: false)
+            }
             return min(5.0, config.effectiveIdleHeartbeat)
         } else if activeBypassRules.contains(rule.name) {
             logger.log("[\(rule.name)] Bypass process ended.")
